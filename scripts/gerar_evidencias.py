@@ -89,6 +89,237 @@ def find_java() -> str | None:
     return None
 
 
+def get_java_tools() -> tuple[str, str] | None:
+    java = find_java()
+    if not java:
+        return None
+    javac = shutil.which("javac") or java.replace("java.exe", "javac.exe")
+    if not Path(javac).exists():
+        return None
+    return java, javac
+
+
+def java_compile(javac: str, base: Path, sources: list[str], classpath: str = "") -> None:
+    cmd = [javac]
+    if classpath:
+        cmd.extend(["-cp", classpath])
+    cmd.extend(sources)
+    subprocess.run(cmd, cwd=base, check=True, capture_output=True, text=True)
+
+
+def capture_java_process(java: str, args: list[str], cwd: Path, input_text: str = "", timeout: float = 8) -> str:
+    return run_process([java] + args, cwd, input_text=input_text, timeout=timeout)
+
+
+# --- Java TCP ---
+def evidencia_tcp_java() -> None:
+    tools = get_java_tools()
+    if not tools:
+        return
+    java, javac = tools
+    base = ROOT / "java" / "tcp"
+    java_compile(javac, base, ["ServidorTCP.java", "ClienteTCP.java"])
+
+    srv = subprocess.Popen(
+        [java, "ServidorTCP"],
+        cwd=base,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    time.sleep(0.8)
+    cli_out = capture_java_process(java, ["ClienteTCP"], base, "oi\nteste\nhora\nsair\n", 8)
+    srv.kill()
+    srv_out, _ = srv.communicate(timeout=2)
+    render_png(
+        [get_date_line() + "\n[SERVIDOR]\n" + srv_out, "[CLIENTE]\n" + cli_out],
+        EVID / "tcp" / "tcp-java.png",
+        "TCP Java",
+    )
+
+
+# --- Java UDP ---
+def evidencia_udp_java() -> None:
+    tools = get_java_tools()
+    if not tools:
+        return
+    java, javac = tools
+    base = ROOT / "java" / "udp"
+    java_compile(javac, base, ["ServidorUDP.java", "ClienteUDP.java"])
+
+    srv = subprocess.Popen(
+        [java, "ServidorUDP"],
+        cwd=base,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    time.sleep(0.5)
+    normal = capture_java_process(java, ["ClienteUDP"], base, "ola\nsair\n", 5)
+    srv.kill()
+    srv.wait(timeout=2)
+    offline = capture_java_process(java, ["ClienteUDP"], base, "sem servidor\nsair\n", 3)
+    panel = (
+        get_date_line()
+        + "\n[TROCA NORMAL]\n"
+        + normal
+        + "\n[SERVIDOR DESLIGADO]\n"
+        + offline
+        + "\n(UDP envia sem erro; receive aguarda resposta)"
+    )
+    render_png([panel], EVID / "udp" / "udp-java.png", "UDP Java")
+
+
+# --- Java Multicast ---
+def evidencia_multicast_java() -> None:
+    tools = get_java_tools()
+    if not tools:
+        return
+    java, javac = tools
+    base = ROOT / "java" / "multicast"
+    java_compile(javac, base, ["ServidorMulticast.java", "ClienteMulticast.java"])
+
+    client_outputs: list[str] = []
+
+    def run_cliente(n: int) -> None:
+        proc = subprocess.Popen(
+            [java, "ClienteMulticast"],
+            cwd=base,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        try:
+            out, _ = proc.communicate(timeout=14)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, _ = proc.communicate()
+        client_outputs.append(f"[Cliente {n}]\n" + out)
+
+    t1 = threading.Thread(target=run_cliente, args=(1,))
+    t2 = threading.Thread(target=run_cliente, args=(2,))
+    t1.start()
+    t2.start()
+    time.sleep(0.8)
+    srv_out = capture_java_process(java, ["ServidorMulticast"], base, timeout=14)
+    t1.join(timeout=3)
+    t2.join(timeout=3)
+    render_png(
+        [
+            get_date_line() + "\n[SERVIDOR]\n" + srv_out,
+            client_outputs[0] if client_outputs else "[Cliente 1] sem dados",
+            client_outputs[1] if len(client_outputs) > 1 else "[Cliente 2] sem dados",
+        ],
+        EVID / "multicast" / "multicast-java.png",
+        "Multicast Java",
+    )
+
+
+# --- Java WebSocket ---
+def ensure_websocket_jars(base: Path) -> str:
+    lib = base / "lib"
+    lib.mkdir(exist_ok=True)
+    jars = {
+        "Java-WebSocket-1.5.6.jar": "https://repo1.maven.org/maven2/org/java-websocket/Java-WebSocket/1.5.6/Java-WebSocket-1.5.6.jar",
+        "slf4j-api-2.0.9.jar": "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar",
+        "slf4j-simple-2.0.9.jar": "https://repo1.maven.org/maven2/org/slf4j/slf4j-simple/2.0.9/slf4j-simple-2.0.9.jar",
+    }
+    import urllib.request
+
+    for name, url in jars.items():
+        dest = lib / name
+        if not dest.exists():
+            urllib.request.urlretrieve(url, dest)
+    return str(lib / "*")
+
+
+def evidencia_websocket_java() -> None:
+    tools = get_java_tools()
+    if not tools:
+        return
+    java, javac = tools
+    base = ROOT / "java" / "websocket"
+    out = base / "out"
+    out.mkdir(exist_ok=True)
+    cp = ensure_websocket_jars(base)
+    src = base / "src" / "main" / "java"
+
+    subprocess.run(
+        [javac, "-cp", cp, "-d", str(out), str(src / "MuralServidor.java")],
+        cwd=base,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        [javac, "-d", str(out), str(src / "MuralCliente.java")],
+        cwd=base,
+        check=True,
+        capture_output=True,
+    )
+
+    srv = subprocess.Popen(
+        [java, "-cp", f"out;{cp}", "MuralServidor"],
+        cwd=base,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    time.sleep(1.5)
+
+    c2_out: list[str] = []
+
+    def cliente2() -> None:
+        proc = subprocess.Popen(
+            [java, "-cp", "out", "MuralCliente"],
+            cwd=base,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        try:
+            out, _ = proc.communicate(input="\n\nsair\n", timeout=6)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, _ = proc.communicate()
+        c2_out.append(out)
+
+    t2 = threading.Thread(target=cliente2)
+    t2.start()
+    time.sleep(0.8)
+    c1_out = capture_java_process(java, ["-cp", "out", "MuralCliente"], base, "Aviso do aluno 1\nsair\n", 6)
+    t2.join(timeout=5)
+    srv.kill()
+    srv_out, _ = srv.communicate(timeout=2)
+
+    render_png(
+        [
+            get_date_line() + "\n[SERVIDOR]\n" + srv_out,
+            "[Cliente 1]\n" + c1_out,
+            "[Cliente 2]\n" + (c2_out[0] if c2_out else "sem dados"),
+        ],
+        EVID / "websocket" / "websocket-java.png",
+        "WebSocket Java",
+    )
+
+
+def gerar_evidencias_java() -> None:
+    evidencia_tcp_java()
+    evidencia_udp_java()
+    evidencia_multicast_java()
+    evidencia_websocket_java()
+
+
 # --- TCP Python ---
 def evidencia_tcp_python() -> None:
     base = ROOT / "python" / "tcp"
@@ -265,36 +496,7 @@ def evidencia_websocket_python() -> None:
     )
 
 
-# --- Java helpers ---
-def evidencia_java(protocolo: str, pasta: str, compilar: list[str], run_srv: list[str], run_cli: list[str], cli_input: str, out_name: str, title: str) -> bool:
-    java = find_java()
-    if not java:
-        return False
-    base = ROOT / "java" / pasta
-    javac = shutil.which("javac") or java.replace("java.exe", "javac.exe")
-    if not Path(javac).exists():
-        return False
-
-    subprocess.run([javac] + compilar, cwd=base, check=True, capture_output=True)
-    srv = subprocess.Popen(
-        [java] + run_srv,
-        cwd=base,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    time.sleep(0.8)
-    cli_out = run_process([java] + run_cli, base, input_text=cli_input, timeout=8)
-    srv.kill()
-    srv_out, _ = srv.communicate(timeout=2)
-    render_png(
-        [get_date_line() + "\n[SERVIDOR]\n" + srv_out, "[CLIENTE]\n" + cli_out],
-        EVID / protocolo / out_name,
-        title,
-    )
-    return True
+# --- main ---
 
 
 def main() -> None:
@@ -304,15 +506,12 @@ def main() -> None:
     evidencia_multicast_python()
     evidencia_websocket_python()
 
-    java_ok = find_java() is not None
-    if java_ok:
-        evidencia_java("tcp", "tcp", ["ServidorTCP.java", "ClienteTCP.java"], ["ServidorTCP"], ["ClienteTCP"], "oi\nteste\nhora\nsair\n", "tcp-java.png", "TCP Java")
-        evidencia_java("udp", "udp", ["ServidorUDP.java", "ClienteUDP.java"], ["ServidorUDP"], ["ClienteUDP"], "ola\nsair\n", "udp-java.png", "UDP Java")
-        # multicast e websocket java precisam de fluxo mais complexo — tentativa simples
-        print("  Java encontrado — rode ROTEIRO_PRINTS.md para multicast/websocket Java se necessario.")
+    if get_java_tools():
+        print("  Java encontrado — gerando PNGs Java...")
+        gerar_evidencias_java()
     else:
         print("  Java nao encontrado no PATH.")
-        print("  PNGs Java: use ROTEIRO_PRINTS.md quando JDK/Maven estiverem instalados.")
+        print("  PNGs Java: use ROTEIRO_PRINTS.md quando JDK estiver instalado.")
         for proto, name in [
             ("tcp", "tcp-java.png"),
             ("udp", "udp-java.png"),

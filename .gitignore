@@ -1,6 +1,8 @@
 # Java
 *.class
 target/
+java/websocket/out/
+java/websocket/lib/
 
 # Python
 __pycache__/
