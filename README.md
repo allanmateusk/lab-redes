@@ -105,18 +105,9 @@ python mural_cliente.py     # terminal 2 e 3
 
 ## Evidências (prints)
 
-Os 8 prints de execução ficam em `evidencias/`.
+Os 8 prints de execução ficam em `evidencias/`. Para capturar ou refazer, siga o passo a passo em [`ROTEIRO_PRINTS.md`](ROTEIRO_PRINTS.md).
 
-**Gerar automaticamente (Python):**
-
-```powershell
-cd lab-redes
-python scripts/gerar_evidencias.py
-```
-
-O script roda os programas Python de verdade e salva PNGs com `Get-Date`. Se o JDK estiver no PATH, ele também gera os prints Java.
-
-**Captura manual:** siga [`ROTEIRO_PRINTS.md`](ROTEIRO_PRINTS.md). Use isso para os prints Java se o JDK/Maven não estiver instalado.
+Em cada print, deixe visível a saída de `Get-Date` em pelo menos um terminal.
 
 ## Alerta — Firewall do Windows
 

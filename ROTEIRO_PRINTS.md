@@ -2,8 +2,6 @@
 
 Guia para capturar os 8 prints exigidos pelo roteiro. Use **Windows Terminal** ou rode `chcp 65001` antes, para acentos corretos.
 
-**Atalho automático (Python):** `python scripts/gerar_evidencias.py` — gera PNGs com saída real dos programas Python. Para Java, instale JDK 17+ e Maven, ou siga os passos manuais abaixo.
-
 **Regra geral:** em cada print, deixe visível a saída de `Get-Date` em pelo menos um terminal.
 
 **Atalho de captura:** `Win + Shift + S` → selecione a área com os terminais.
